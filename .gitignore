@@ -1,0 +1,13 @@
+# Secrets — never commit
+.env
+
+# Virtualenv / bytecode
+venv/
+__pycache__/
+*.pyc
+
+# Generated artifacts
+outputs/
+
+# OS / editor
+.DS_Store
