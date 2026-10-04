@@ -1,5 +1,5 @@
 from anthropic_client import chat_with_web_search
-from analyst import fetch_instagram_data
+from analyst import fetch_instagram_data, snapshot_ok
 
 MAX_HISTORY_MESSAGES = 24
 MAX_SEARCHES_PER_CALL = 2
@@ -76,6 +76,9 @@ def respond(system_prompt: str, history: list, question: str) -> str:
 def run():
     print("Zernio üzərindən Instagram məlumatları yüklənir...")
     ig_data = fetch_instagram_data()
+    if not snapshot_ok(ig_data):
+        print(f"\nXəta: Instagram məlumatları yüklənmədi:\n{ig_data}\n")
+        return
     system_prompt = build_system_prompt(ig_data)
 
     print("\nInstagram məlumatları yükləndi.")

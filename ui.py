@@ -266,6 +266,16 @@ def analyst_ready_text(username: str | None = None) -> str:
     )
 
 
+def ig_error_text() -> str:
+    return (
+        "⚠️ <b>Instagram məlumatları yüklənmədi</b>\n"
+        "────────────────────────\n"
+        "Zernio ilə əlaqə qurula bilmədi — agent işə salınmadı.\n"
+        "Bir az sonra <b>Yenidən cəhd</b> edə bilərsiniz.\n\n"
+        "<i>Detallar konsolda göstərilir.</i>"
+    )
+
+
 def researcher_ready_text(username: str | None = None) -> str:
     who = f" (<code>@{esc(username)}</code>)" if username else ""
     return (

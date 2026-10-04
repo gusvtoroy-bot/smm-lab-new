@@ -133,6 +133,19 @@ def fetch_daily_metrics(account_id) -> str:
     return "\n".join(lines)
 
 
+def snapshot_ok(ig_data: str) -> bool:
+    """A complete snapshot has profile + account insights + the posts section.
+
+    Anything else (missing key, no account, Zernio down, partial failure) is an
+    error string that must never be used to build a system prompt.
+    """
+    return (
+        "Username:" in ig_data
+        and "ACCOUNT INSIGHTS" in ig_data
+        and "RECENT POSTS:" in ig_data
+    )
+
+
 def fetch_instagram_data():
     """Fetch all Instagram data and return a combined string."""
     if not ZERNIO_API_KEY:
@@ -219,6 +232,9 @@ def run():
 
     print("Zernio üzərindən Instagram məlumatları yüklənir (bir az çəkə bilər)...")
     ig_data = fetch_instagram_data()
+    if not snapshot_ok(ig_data):
+        print(f"\nXəta: Instagram məlumatları yüklənmədi:\n{ig_data}\n")
+        return
 
     system_prompt = build_system_prompt(ig_data)
     print("\nInstagram məlumatları yükləndi. Hesabınız haqqında istənilən sualı verin!")

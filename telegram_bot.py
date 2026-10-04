@@ -27,7 +27,7 @@ import charting
 from anthropic_client import chat, reset_session_usage, session_calls, session_summary
 from writer import SCRIPT_SYSTEM_PROMPT
 from analyst import build_system_prompt as build_analyst_prompt
-from analyst import fetch_instagram_data
+from analyst import fetch_instagram_data, snapshot_ok
 from researcher import build_system_prompt as build_researcher_prompt
 from researcher import respond as researcher_respond
 
@@ -225,6 +225,11 @@ def kb_cancel():
     return kb(("❌ Ləğv et", "cancel"))
 
 
+def kb_retry(mode: str):
+    """Error-card keyboard: retry re-runs the mode's entry (refetches IG data)."""
+    return kb_grid([[("🔄 Yenidən cəhd", mode)], [("🏠 Menyu", "menu")]])
+
+
 def kb_writer_niche():
     rows = [
         [
@@ -369,15 +374,6 @@ def enter_writer(sess, chat_id: int):
     ask(chat_id, ui.writer_start_text(), kb_cancel())
 
 
-def _snapshot_ok(ig_data: str) -> bool:
-    """A complete snapshot has profile + account insights + the posts section."""
-    return (
-        "Username:" in ig_data
-        and "ACCOUNT INSIGHTS" in ig_data
-        and "RECENT POSTS:" in ig_data
-    )
-
-
 def load_ig(sess: Session, chat_id: int):
     """Return (status_or_None, ig_data). A fresh snapshot resolves instantly."""
     if sess.ig_data and time.monotonic() - sess.ig_fetched_at < IG_CACHE_TTL:
@@ -385,7 +381,7 @@ def load_ig(sess: Session, chat_id: int):
     status = ask(chat_id, "⏳ Instagram məlumatları yüklənir (10–15 san)…")
     with typing_heartbeat(chat_id):
         ig_data = fetch_instagram_data()
-    if _snapshot_ok(ig_data):  # cache only a complete snapshot, never a partial/error one
+    if snapshot_ok(ig_data):  # cache only a complete snapshot, never a partial/error one
         sess.ig_data, sess.ig_fetched_at = ig_data, time.monotonic()
     return status, ig_data
 
@@ -398,9 +394,27 @@ def deliver(status, chat_id: int, frags: list[str], markup):
         finish(status, frags, markup)
 
 
+def refuse_ig(status, chat_id: int, mode: str, ig_data: str) -> None:
+    """Incomplete/failed Zernio snapshot: show an error card with a retry button.
+
+    The session stays in menu state (mode None, no system prompt), so the agent
+    never chats against an error string. The raw reason goes to the console.
+    """
+    print(f"[ig] fetch failed ({mode}): {ig_data[:300]}")
+    card = [ui.ig_error_text()]
+    markup = kb_retry(mode)
+    if status is None:  # cached path can't fail (cache stores only complete snapshots)
+        ask(chat_id, "".join(card), markup)
+    else:
+        finish(status, card, markup)
+
+
 def enter_analyst(sess, chat_id: int):
     reset_session(sess)
     status, ig_data = load_ig(sess, chat_id)
+    if not snapshot_ok(ig_data):
+        refuse_ig(status, chat_id, "a", ig_data)
+        return
     sess.system_prompt = build_analyst_prompt(ig_data)
     m = re.search(r"Username:\s*(\S+)", ig_data)
     sess.username = m.group(1) if m else None
@@ -411,6 +425,9 @@ def enter_analyst(sess, chat_id: int):
 def enter_researcher(sess, chat_id: int):
     reset_session(sess)
     status, ig_data = load_ig(sess, chat_id)
+    if not snapshot_ok(ig_data):
+        refuse_ig(status, chat_id, "r", ig_data)
+        return
     sess.system_prompt = build_researcher_prompt(ig_data)
     m = re.search(r"Username:\s*(\S+)", ig_data)
     sess.username = m.group(1) if m else None
