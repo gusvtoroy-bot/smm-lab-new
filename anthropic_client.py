@@ -187,7 +187,10 @@ def _mark_cacheable(msg: dict) -> dict:
 
 # ---------------------------------------------------------------- session totals
 
+SESSION_WARN_USD = 1.0  # warn once per session when cumulative spend crosses this
+
 _session_lock = threading.Lock()
+_session_warned = False
 _SESSION = {
     "calls": 0,
     "cost": 0.0,
@@ -200,6 +203,7 @@ _SESSION = {
 
 
 def _accumulate(data: dict, cost: float) -> None:
+    global _session_warned
     u = data.get("usage", {})
     with _session_lock:
         s = _SESSION
@@ -210,25 +214,38 @@ def _accumulate(data: dict, cost: float) -> None:
         s["cache_read"] += u.get("cache_read_input_tokens", 0)
         s["cache_write"] += u.get("cache_creation_input_tokens", 0)
         s["searches"] += u.get("server_tool_use", {}).get("web_search_requests", 0)
+        crossed = not _session_warned and s["cost"] >= SESSION_WARN_USD
+        if crossed:
+            _session_warned = True
+            total = s["cost"]
+    if crossed:
+        print(
+            f"  WARNING: session spend has reached ${SESSION_WARN_USD:.2f} "
+            f"(now ~${total:.4f}) — press 0 / 🏠 Menyu to reset the meter."
+        )
 
 
 def session_summary() -> str:
     """One-line cumulative usage across every model call since the last reset."""
     with _session_lock:
         s = dict(_SESSION)
+        warned = _session_warned
     if not s["calls"]:
         return "[session: no model calls yet]"
+    over = f" ⚠️ over ${SESSION_WARN_USD:.0f}" if warned else ""
     return (
         f"[session: {s['calls']} calls, in={s['input']} out={s['output']} "
         f"cache_r={s['cache_read']} cache_w={s['cache_write']} "
-        f"searches={s['searches']} → ~${s['cost']:.4f}]"
+        f"searches={s['searches']} → ~${s['cost']:.4f}{over}]"
     )
 
 
 def reset_session_usage() -> None:
+    global _session_warned
     with _session_lock:
         for k in _SESSION:
             _SESSION[k] = 0.0 if k == "cost" else 0
+        _session_warned = False
 
 
 def session_calls() -> int:

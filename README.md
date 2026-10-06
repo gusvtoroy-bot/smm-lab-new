@@ -44,7 +44,7 @@ python telegram_bot.py
 
 The repo is zero-config: Railpack detects `requirements.txt`, the `Procfile`
 sets the start command to `python telegram_bot.py`, and `.python-version`
-pins Python 3.13.
+pins Python 3.14 (the same version the project is developed and tested on).
 
 1. Push this repo to GitHub, then in Railway: **New Project → Deploy from GitHub repo**.
 2. Add these service variables (Settings → Variables), or paste them from `.env`:
@@ -71,6 +71,10 @@ and must not be used as the start command.
 - `outputs/` is created automatically at runtime and is git-ignored.
 - Budgets are printed to the logs on every call: look for
   `[tokens in=… → ~$x / budget $y]`.
+- Session spend meter: when cumulative cost crosses **$1** a one-time
+  `WARNING: session spend has reached $1.00` is logged and the session line
+  keeps an `⚠️ over $1` marker until the meter resets (`0` in the CLI,
+  `🏠 Menyu` in Telegram).
 
 ## Project layout
 

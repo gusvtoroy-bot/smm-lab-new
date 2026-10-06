@@ -4,9 +4,9 @@ from researcher import run as run_researcher
 from anthropic_client import session_summary
 
 MENU = """
-=== SMM Məzmun Laboratoriyası ===
-1. Senar yaz (Writer agenti)
-2. Instagram hesabım haqqında soruş (Analyst agenti)
+=== SMM Kontent Laboratoriyası ===
+1. Sseanri yaz (Writer agenti)
+2. Instagram hesabın haqqında soruş (Analyst agenti)
 3. Trend mövzuları tap (Researcher agenti)
 0. Çıxış
 """
