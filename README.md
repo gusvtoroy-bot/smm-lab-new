@@ -24,7 +24,8 @@ Required environment variables (see `.env.example`):
 - `ANTHROPIC_API_KEY` — https://console.anthropic.com/settings/keys
 - `ZERNIO_API_KEY` — https://zernio.com/dashboard/api-keys
 - `TELEGRAM_BOT_TOKEN` — from @BotFather
-- `TELEGRAM_ALLOWED_USER_ID` — your numeric Telegram id; the bot ignores everyone else
+- `TELEGRAM_ALLOWED_USER_ID` — numeric Telegram id(s) allowed to use the bot,
+  comma-separated for more than one (`111111111,222222222`); everyone else is ignored
 
 ## Run
 
@@ -53,7 +54,7 @@ pins Python 3.14 (the same version the project is developed and tested on).
    ANTHROPIC_API_KEY=...
    ZERNIO_API_KEY=...
    TELEGRAM_BOT_TOKEN=...
-   TELEGRAM_ALLOWED_USER_ID=...
+   TELEGRAM_ALLOWED_USER_ID=111111111,222222222
    ```
 
 3. Deploy. The bot starts long-polling immediately — no port, no healthcheck,

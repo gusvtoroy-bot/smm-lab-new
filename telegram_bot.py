@@ -2,8 +2,9 @@
 
 Run:  python telegram_bot.py   (long-polling; the CLI in main.py still works)
 
-Only TELEGRAM_ALLOWED_USER_ID may talk to the bot; anyone else is ignored
-(and their user id is printed to the console so you can whitelist yourself).
+Only the users listed in TELEGRAM_ALLOWED_USER_ID may talk to the bot
+(comma-separated numeric ids); anyone else is ignored (and their user id is
+printed to the console so you can whitelist yourself).
 
 All outgoing messages are rendered HTML (see ui.py): menus, prompts and agent
 answers are styled, and every chat flow is driven by inline buttons.
@@ -33,17 +34,21 @@ from researcher import respond as researcher_respond
 load_dotenv()
 
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
+_raw_allowed = os.getenv("TELEGRAM_ALLOWED_USER_ID") or ""
 try:
-    ALLOWED_USER_ID = int(os.getenv("TELEGRAM_ALLOWED_USER_ID") or 0)
+    ALLOWED_USER_IDS = frozenset(
+        int(p) for p in re.split(r"[,;\s]+", _raw_allowed.strip()) if p
+    )
 except ValueError:
     raise SystemExit(
-        "TELEGRAM_ALLOWED_USER_ID must be a number (your Telegram user id), "
-        f"got: {os.getenv('TELEGRAM_ALLOWED_USER_ID')!r}"
+        "TELEGRAM_ALLOWED_USER_ID must be one or more numeric Telegram ids "
+        "separated by commas (e.g. 111111111,222222222), "
+        f"got: {_raw_allowed!r}"
     )
 
 if not TELEGRAM_BOT_TOKEN:
     raise SystemExit("TELEGRAM_BOT_TOKEN is missing from .env")
-if not ALLOWED_USER_ID:
+if not ALLOWED_USER_IDS:
     print("WARNING: TELEGRAM_ALLOWED_USER_ID not set — everyone will be denied,")
     print("         and their user id will be printed here. Paste it into .env.")
 
@@ -119,10 +124,10 @@ def release(sess: Session) -> None:
 
 def allowed_user(user) -> bool:
     uid = user.id
-    if ALLOWED_USER_ID and uid == ALLOWED_USER_ID:
+    if uid in ALLOWED_USER_IDS:
         return True
     print(f"[blocked] user id={uid} username={user.username!r}")
-    if not ALLOWED_USER_ID:
+    if not ALLOWED_USER_IDS:
         print(f"         -> set TELEGRAM_ALLOWED_USER_ID={uid} in .env")
     return False
 
@@ -652,7 +657,8 @@ def media_handler(message, sess):
 
 
 def main():
-    print(f"SMM Telegram bot started (allowed user id: {ALLOWED_USER_ID or 'NONE'})")
+    ids = ", ".join(str(i) for i in sorted(ALLOWED_USER_IDS)) or "NONE"
+    print(f"SMM Telegram bot started (allowed user ids: {ids})")
     bot.infinity_polling(timeout=30, long_polling_timeout=30)
 
 
