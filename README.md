@@ -5,7 +5,7 @@ Terminal + Telegram bot with three Claude agents for Instagram content work:
 | Agent | What it does |
 |---|---|
 | **Writer** | Writes Reel scripts (topic → niche → length) and saves them to `outputs/` |
-| **Analyst** | Answers questions about your Instagram account (reach, engagement, top posts) and renders charts |
+| **Analyst** | Answers questions about your Instagram account (reach, engagement, top posts) |
 | **Researcher** | Brainstorms content plans and trending topics, with live web search |
 
 All model responses are in Azerbaijani.
@@ -82,5 +82,4 @@ and must not be used as the start command.
 - `telegram_bot.py` — Telegram interface (inline-keyboard UI)
 - `writer.py` / `analyst.py` / `researcher.py` — the three agents
 - `anthropic_client.py` — shared Claude client, prompt caching, cost metering
-- `charting.py` — local PNG chart renderer (matplotlib, no API cost)
 - `ui.py` — Telegram HTML rendering and message splitting

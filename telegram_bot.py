@@ -23,7 +23,6 @@ import telebot
 from dotenv import load_dotenv
 
 import ui
-import charting
 from anthropic_client import chat, reset_session_usage, session_calls, session_summary
 from writer import SCRIPT_SYSTEM_PROMPT
 from analyst import build_system_prompt as build_analyst_prompt
@@ -499,25 +498,11 @@ def analyst_turn(chat_id: int, sess: Session, text: str, status):
             cache_system=True,
             max_tokens=ANALYST_MAX_TOKENS,
         )
-    clean, spec = charting.parse_block(answer)
     sess.history.append({"role": "user", "content": text})
-    sess.history.append({"role": "assistant", "content": clean})
+    sess.history.append({"role": "assistant", "content": answer})
     if len(sess.history) > MAX_HISTORY_MESSAGES:
         del sess.history[: len(sess.history) - MAX_HISTORY_MESSAGES]
-    finish(status, ui.text_to_fragments(clean), kb_chat())
-    if spec:
-        send_chart(chat_id, spec)
-
-
-def send_chart(chat_id: int, spec: dict) -> None:
-    """Render the analyst's chart spec and send it as a photo. Never raises."""
-    try:
-        png = charting.render(spec)
-        if not png:
-            return
-        bot.send_photo(chat_id, photo=png, caption=charting.caption(spec) or None)
-    except Exception:
-        traceback.print_exc()
+    finish(status, ui.text_to_fragments(answer), kb_chat())
 
 
 def researcher_turn(chat_id: int, sess: Session, text: str, status):

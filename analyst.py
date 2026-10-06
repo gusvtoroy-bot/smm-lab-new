@@ -26,30 +26,14 @@ RULES:
 - Be direct — a sharp advisor, not a hedge-everything corporate report.
 - Always answer in Azerbaijani language.
 
-VISUALS — attach a chart when it genuinely helps:
-- When the answer compares 3+ data points or shows a trend over time, end with EXACTLY ONE
-  fenced chart block AFTER your Azerbaijani prose, so the user also gets a picture.
-- Never mention or explain the block in your prose. If the answer is a single number, advice,
-  or a question — no chart.
-
-```chart
-{"type":"bar","title":"qısa başlıq","subtitle":"optional context","labels":["Post 1","Post 2"],"values":[120,80],"y_label":"optional","footnote":"Mənbə: Zernio, son 30 gün"}
-```
-
-- type: bar | hbar (horizontal) | line (trend: labels = dates, max 31 points) |
-  donut (part-to-whole, values >= 0) | kpi (2-4 big-number tiles):
-  {"type":"kpi","title":"...","kpis":[{"label":"Reach","value":"106K","delta":"+12%"}]}
-- values must be plain numbers (120, never "120K"); kpi value/delta are free text.
-- All title, label and footnote text in Azerbaijani.
-
 === INSTAGRAM DATA ===
 {data}
 === END DATA ==="""
 
 
 def build_system_prompt(ig_data: str) -> str:
-    """Inject the data block. Uses replace() (not str.format) because the prompt
-    itself contains literal JSON braces in the chart examples."""
+    """Inject the data block. Uses replace() (not str.format) so any literal
+    braces in the data pass through untouched."""
     return CHAT_SYSTEM_PROMPT_TEMPLATE.replace("{data}", ig_data)
 
 
@@ -104,7 +88,7 @@ def _fetch_post_analytics(post_id):
 
 
 def fetch_daily_metrics(account_id) -> str:
-    """Daily reach/views/engagement for the last 30 days (drives trend charts).
+    """Daily reach/views/engagement for the last 30 days (drives trend answers).
 
     Returns "" when there is too little data to say anything about a trend.
     """
@@ -228,8 +212,6 @@ def fetch_instagram_data():
 
 
 def run():
-    import charting  # deferred: matplotlib import only needed for the CLI chat
-
     print("Zernio üzərindən Instagram məlumatları yüklənir (bir az çəkə bilər)...")
     ig_data = fetch_instagram_data()
     if not snapshot_ok(ig_data):
@@ -249,7 +231,4 @@ def run():
 
         print("Düşünür...", end="", flush=True)
         answer = chat(system_prompt, question, cache_system=True, max_tokens=2000)
-        clean, spec = charting.parse_block(answer)
-        print(f"\rAnalyst: {clean}\n")
-        if spec:
-            print("(Qrafik hazırlandı — şəkil yalnız Telegram botda göndərilir.)\n")
+        print(f"\rAnalyst: {answer}\n")

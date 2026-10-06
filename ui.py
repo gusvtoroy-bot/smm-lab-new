@@ -210,7 +210,7 @@ def home_text() -> str:
         "Mövzudan çəkilişə hazır Reel ssenarisi\n"
         "\n"
         "📊 <b>Hesab analizi</b>\n"
-        "Real Instagram statistikanıza əsaslanan analiz və qrafiklər\n"
+        "Real Instagram statistikanıza əsaslanan təhlil\n"
         "\n"
         "🔍 <b>Trend mövzular</b>\n"
         "Aktual trendlər əsasında yeni ideyalar\n"
