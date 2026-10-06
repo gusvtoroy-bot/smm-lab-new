@@ -5,7 +5,7 @@ from anthropic_client import session_summary
 
 MENU = """
 === SMM Kontent Laboratoriyası ===
-1. Sseanri yaz (Writer agenti)
+1. Ssenari yaz (Writer agenti)
 2. Instagram hesabın haqqında soruş (Analyst agenti)
 3. Trend mövzuları tap (Researcher agenti)
 0. Çıxış

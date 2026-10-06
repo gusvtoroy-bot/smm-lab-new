@@ -30,7 +30,7 @@ def run():
 
     user_prompt = f"Topic: {topic}\nNiche: {niche}\nTarget length: {length} seconds"
 
-    print("\nSenar yazılır...")
+    print("\nSsenari yazılır...")
     script = chat(SCRIPT_SYSTEM_PROMPT, user_prompt, max_tokens=4000)
 
     print("\n--- SENAR ---\n")

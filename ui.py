@@ -203,14 +203,19 @@ def render_script(raw: str, meta: str | None = None) -> list[str]:
 
 def home_text() -> str:
     return (
-        "╭" + "━" * 26 + "╮\n"
         "⚡ <b>SMM Məzmun Laboratoriyası</b>\n"
-        "╰" + "━" * 26 + "╯\n\n"
-        "Sosial media məzmununuz üçün üç AI agent — bir söhbət pəncərəsində.\n\n"
-        "✍️ <b>Senar yaz</b>\n     Mövzudan çəkilişə hazırcəkilmə Reel ssenarisi\n\n"
-        "📊 <b>Hesab analizi</b>\n     Real Instagram statistikanız əsasında kəskin analiz\n\n"
-        "🔍 <b>Trend mövzular</b>\n     Cari trendlərlə beyin fırtınası\n\n"
-        "<i>Agenti seçmək üçün düyməyə toxunun.</i>"
+        "<i>Instagram məzmununuz üçün 3 AI agent — bir söhbətdə.</i>\n"
+        "\n"
+        "✍️ <b>Ssenari yaz</b>\n"
+        "Mövzudan çəkilişə hazır Reel ssenarisi\n"
+        "\n"
+        "📊 <b>Hesab analizi</b>\n"
+        "Real Instagram statistikanıza əsaslanan analiz və qrafiklər\n"
+        "\n"
+        "🔍 <b>Trend mövzular</b>\n"
+        "Aktual trendlər əsasında yeni ideyalar\n"
+        "\n"
+        "Başlamaq üçün aşağıdan seçin 👇"
     )
 
 
@@ -218,7 +223,7 @@ def about_text() -> str:
     return (
         "ℹ️ <b>Haqqında</b>\n"
         "────────────────────────\n"
-        "✍️ <b>Writer</b> — mövzudan hazırcəkilmə ssenar, kapyon və həşteqlər\n"
+        "✍️ <b>Writer</b> — mövzudan çəkilişə hazır ssenari, kapyon və həşteqlər\n"
         "📊 <b>Analyst</b> — Zernio üzərindən real Instagram məlumatlarınız əsasında analiz\n"
         "🔍 <b>Researcher</b> — cari trendlərlə beyin fırtınası\n\n"
         "🔒 Bot yalnız sizin hesabınız üçün açıqdır.\n"
@@ -229,7 +234,7 @@ def about_text() -> str:
 
 def writer_start_text() -> str:
     return (
-        "✍️ <b>Senar yaz</b>\n"
+        "✍️ <b>Ssenari yaz</b>\n"
         "────────────────────────\n"
         "Ssenarini yazmaq üçün 3 sadə sual.\n\n"
         "<b>1/3 · Mövzu</b>\n"

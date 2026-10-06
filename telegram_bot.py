@@ -211,7 +211,7 @@ def kb_grid(rows):
 def kb_home():
     return kb_grid(
         [
-            [("✍️ Senar yaz", "w"), ("📊 Hesab analizi", "a")],
+            [("✍️ Ssenari yaz", "w"), ("📊 Hesab analizi", "a")],
             [("🔍 Trend mövzular", "r"), ("ℹ️ Haqqında", "info")],
         ]
     )
@@ -254,7 +254,7 @@ def kb_writer_length():
 def kb_writer_done():
     return kb_grid(
         [
-            [("💾 Faylı yüklə", "file"), ("✍️ Yeni senar", "w")],
+            [("💾 Faylı yüklə", "file"), ("✍️ Yeni ssenari", "w")],
             [("🏠 Menyu", "menu")],
         ]
     )
@@ -455,7 +455,7 @@ def writer_text(chat_id: int, sess: Session, text: str):
         ask(chat_id, ui.writer_length_text(), kb_writer_length())
     else:
         answers["length"] = text
-        status = ask(chat_id, "⏳ <b>Senar yazılır…</b>\n<i>Adətən 10–30 san çəkir.</i>")
+        status = ask(chat_id, "⏳ <b>Ssenari yazılır…</b>\n<i>Adətən 10–30 san çəkir.</i>")
         writer_generate(chat_id, sess, status)
 
 
@@ -598,7 +598,7 @@ def dispatch_cb(call, sess):
         sess.writer_answers["length"] = data.rsplit(":", 1)[1]
         status = ask(
             chat_id,
-            "⏳ <b>Senar yazılır…</b>\n<i>Adətən 10–30 san çəkir.</i>",
+            "⏳ <b>Ssenari yazılır…</b>\n<i>Adətən 10–30 san çəkir.</i>",
             None,
             edit=edit,
         )
