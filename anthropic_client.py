@@ -21,12 +21,29 @@ ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")
 if not ANTHROPIC_API_KEY:
     raise SystemExit("ANTHROPIC_API_KEY is missing from .env")
 MODEL = "claude-sonnet-5-5"
+ROUTER_MODEL = "claude-haiku-5-5"
 
-# USD prices per million tokens (claude-sonnet-5-5 — same as claude-sonnet-5)
-PRICE_INPUT = 2.0
-PRICE_OUTPUT = 10.0
-PRICE_CACHE_WRITE = 2.50
-PRICE_CACHE_READ = 0.20
+# USD prices per million tokens, per model.
+#   claude-sonnet-5-5: same as claude-sonnet-5.
+#   claude-haiku-5-5: $0.10 in / $0.50 out (prompts up to 100K). Cache rates
+#   follow the family convention (write 1.25x, read 0.1x of input) — the router
+#   never caches; they exist only so the cost math never misses a key.
+PRICES = {
+    "claude-sonnet-5-5": {
+        "input": 2.0,
+        "output": 10.0,
+        "cache_write": 2.50,
+        "cache_read": 0.20,
+    },
+    "claude-haiku-5-5": {
+        "input": 0.10,
+        "output": 0.50,
+        "cache_write": 0.125,
+        "cache_read": 0.01,
+    },
+}
+# An unknown model id is priced like the default one — never crashes.
+_FALLBACK_PRICES = PRICES[MODEL]
 PRICE_PER_SEARCH = 0.01  # web search: $10 per 1,000 searches
 
 HEADERS = {
@@ -42,25 +59,28 @@ def _extract_text(data: dict) -> str:
     )
 
 
-def _calc_cost(data: dict) -> float:
-    """Estimate the USD cost of a completed Messages API request."""
+def _calc_cost(data: dict, model: str = MODEL) -> float:
+    """Estimate the USD cost of a completed Messages API request for `model`."""
+    p = PRICES.get(model, _FALLBACK_PRICES)
     u = data.get("usage", {})
     cost = (
-        u.get("input_tokens", 0) * PRICE_INPUT
-        + u.get("cache_creation_input_tokens", 0) * PRICE_CACHE_WRITE
-        + u.get("cache_read_input_tokens", 0) * PRICE_CACHE_READ
-        + u.get("output_tokens", 0) * PRICE_OUTPUT
+        u.get("input_tokens", 0) * p["input"]
+        + u.get("cache_creation_input_tokens", 0) * p["cache_write"]
+        + u.get("cache_read_input_tokens", 0) * p["cache_read"]
+        + u.get("output_tokens", 0) * p["output"]
     ) / 1_000_000
     searches = u.get("server_tool_use", {}).get("web_search_requests", 0)
     return cost + searches * PRICE_PER_SEARCH
 
 
-def _report(data: dict, budget: float) -> None:
-    cost = _calc_cost(data)
+def _report(data: dict, budget: float, model: str = MODEL, tag: str | None = None) -> None:
+    """Print the per-call token/cost line; `tag` labels special calls (e.g. router)."""
+    cost = _calc_cost(data, model)
     u = data.get("usage", {})
     searches = u.get("server_tool_use", {}).get("web_search_requests", 0)
+    label = f"[{tag} " if tag else "["
     print(
-        f"  [tokens in={u.get('input_tokens', 0)} "
+        f"  {label}tokens in={u.get('input_tokens', 0)} "
         f"out={u.get('output_tokens', 0)} "
         f"cache_r={u.get('cache_read_input_tokens', 0)} "
         f"cache_w={u.get('cache_creation_input_tokens', 0)} "
@@ -92,7 +112,8 @@ def _retry_delay(attempt: int, resp=None) -> float:
     return float(4 ** attempt)
 
 
-def _post(payload: dict, budget: float, timeout: int) -> dict:
+def _post(payload: dict, budget: float, timeout: int, model: str = MODEL,
+          tag: str | None = None) -> dict:
     """POST with retry on transient failures (429/500/529, network errors).
 
     The final raise carries the API's own error body so the console shows the
@@ -131,7 +152,7 @@ def _post(payload: dict, budget: float, timeout: int) -> dict:
             raise AnthropicAPIError(
                 f"Anthropic returned non-JSON body: {(resp.text or '')[:300]}"
             ) from e
-        _report(data, budget)
+        _report(data, budget, model, tag)
         return data
 
     raise AnthropicAPIError(
@@ -253,11 +274,12 @@ def session_calls() -> int:
         return _SESSION["calls"]
 
 
-def _fill_usage(usage_out: dict, data: dict) -> None:
+def _fill_usage(usage_out: dict, data: dict, model: str = MODEL) -> None:
     if usage_out is None:
         return
     usage_out.update(data.get("usage", {}))
-    usage_out["cost"] = _calc_cost(data)
+    usage_out["cost"] = _calc_cost(data, model)
+    usage_out["model"] = model
 
 
 def chat(
@@ -270,6 +292,9 @@ def chat(
     budget: float = 0.10,
     timeout: int = 120,
     usage_out: dict | None = None,
+    model: str = MODEL,
+    effort: str = "medium",
+    tag: str | None = None,
 ) -> str:
     """Send a chat completion request to Anthropic Claude and return the response text.
 
@@ -280,18 +305,21 @@ def chat(
     at 10% of the normal input price instead of re-billed in full.
     max_tokens: hard cap on total output (incl. thinking) — bounds worst-case cost.
     budget: USD budget for one call; a warning is printed if exceeded.
-    usage_out: optional dict filled with the response usage (tokens, cost, searches).
+    usage_out: optional dict filled with the response usage (tokens, cost, model).
+    model: Claude model id — pricing is looked up per model.
+    effort: reasoning effort ("low" for the Haiku router, "medium" otherwise).
+    tag: label for the per-call cost line (the router prints as "[router ...]").
     """
     payload = {
-        "model": MODEL,
+        "model": model,
         "max_tokens": max_tokens,
-        "output_config": {"effort": "medium"},
+        "output_config": {"effort": effort},
         "system": _build_system(system_prompt, cache_system),
         "messages": _build_messages(history, user_prompt, cache=cache_system),
     }
 
-    data = _post(payload, budget, timeout)
-    _fill_usage(usage_out, data)
+    data = _post(payload, budget, timeout, model, tag)
+    _fill_usage(usage_out, data, model)
     return _extract_text(data)
 
 
@@ -306,10 +334,12 @@ def chat_with_web_search(
     budget: float = 0.15,
     timeout: int = 300,
     usage_out: dict | None = None,
+    model: str = MODEL,
+    tag: str | None = None,
 ) -> str:
     """Chat with Claude's server-side web search tool for up-to-date internet data."""
     payload = {
-        "model": MODEL,
+        "model": model,
         "max_tokens": max_tokens,
         "output_config": {"effort": "medium"},
         "system": _build_system(system_prompt, cache_system),
@@ -324,6 +354,6 @@ def chat_with_web_search(
         ],
     }
 
-    data = _post(payload, budget, timeout)
-    _fill_usage(usage_out, data)
+    data = _post(payload, budget, timeout, model, tag)
+    _fill_usage(usage_out, data, model)
     return _extract_text(data)

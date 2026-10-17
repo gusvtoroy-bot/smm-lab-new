@@ -1,13 +1,19 @@
 # SMM Content Lab
 
-Terminal + Telegram bot with three Claude agents for Instagram content work:
+Terminal + Telegram app with ONE unified Claude assistant for Instagram
+content work. There are no separate agents to choose from — you just write
+in a single chat, a cheap Haiku router classifies each message, and the
+answer always comes from Sonnet 5.5:
 
-| Agent | What it does |
+| Route | What it does |
 |---|---|
-| **Writer** | Writes Reel scripts (topic → niche → length) and saves them to `outputs/` |
-| **Analyst** | Answers questions about your Instagram account (reach, engagement, top posts) |
-| **Researcher** | Brainstorms content plans and trending topics, with live web search |
+| **Script** (🎬) | Writes a ready-to-film Instagram Reel script (topic → SENAR/KAPYON/HƏŞTEQLƏR, 30 s default) and saves it to `outputs/` |
+| **Analyze** (📊) | Answers questions about your Instagram account (reach, engagement, top posts) using live Zernio data |
+| **Ideas** (💡) | Brainstorms content plans and trending topics, with live web search |
+| **Chat** | General questions and follow-ups |
 
+Explicit phrases (e.g. `ssenari yaz`, `təhlil et`, `3 reel fikri ver`) route
+instantly without a router call; anything unclear safely falls back to chat.
 All model responses are in Azerbaijani.
 
 ## Setup
@@ -29,7 +35,7 @@ Required environment variables (see `.env.example`):
 
 ## Run
 
-Interactive CLI menu:
+Unified CLI chat (just type; `quit` exits and prints the session cost):
 
 ```bash
 python main.py
@@ -39,6 +45,12 @@ Telegram bot (long-polling, runs independently of the CLI):
 
 ```bash
 python telegram_bot.py
+```
+
+Tests (stdlib `unittest`, everything mocked — no API calls, no new deps):
+
+```bash
+python -m unittest discover -s tests -t .
 ```
 
 ## Deploy to Railway
@@ -71,16 +83,19 @@ and must not be used as the start command.
 - Sessions are in memory — a restart clears every conversation.
 - `outputs/` is created automatically at runtime and is git-ignored.
 - Budgets are printed to the logs on every call: look for
-  `[tokens in=… → ~$x / budget $y]`.
+  `[tokens in=… → ~$x / budget $y]` (router calls show as `[router …]`).
 - Session spend meter: when cumulative cost crosses **$1** a one-time
   `WARNING: session spend has reached $1.00` is logged and the session line
-  keeps an `⚠️ over $1` marker until the meter resets (`0` in the CLI,
+  keeps an `⚠️ over $1` marker until the meter resets (`quit` in the CLI,
   `🏠 Menyu` in Telegram).
 
 ## Project layout
 
-- `main.py` — CLI menu
-- `telegram_bot.py` — Telegram interface (inline-keyboard UI)
-- `writer.py` / `analyst.py` / `researcher.py` — the three agents
-- `anthropic_client.py` — shared Claude client, prompt caching, cost metering
+- `main.py` — unified CLI chat (same flow as the bot)
+- `telegram_bot.py` — Telegram interface (inline-keyboard UI, quick chips)
+- `assistant.py` — the unified core: routing → prompt selection → answer, one shared history
+- `router.py` — Haiku router: classifies each message (script / analyze / ideas / chat)
+- `writer.py` / `analyst.py` / `researcher.py` — the specialized prompts + Instagram data fetching
+- `anthropic_client.py` — shared Claude client, per-model pricing, prompt caching, cost metering
 - `ui.py` — Telegram HTML rendering and message splitting
+- `tests/` — unit tests (router parsing/fallback, per-model cost math)

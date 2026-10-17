@@ -1,13 +1,16 @@
-"""Telegram interface for the SMM Content Lab — inline-keyboard UI.
+"""Telegram interface for the SMM Content Lab — one unified chat.
 
 Run:  python telegram_bot.py   (long-polling; the CLI in main.py still works)
+
+There are no modes: the user just writes, and router.py classifies each
+message (script / analyze / ideas / chat) which assistant.respond() answers
+on Sonnet 5.5 against one shared history per user.
 
 Only the users listed in TELEGRAM_ALLOWED_USER_ID may talk to the bot
 (comma-separated numeric ids); anyone else is ignored (and their user id is
 printed to the console so you can whitelist yourself).
 
-All outgoing messages are rendered HTML (see ui.py): menus, prompts and agent
-answers are styled, and every chat flow is driven by inline buttons.
+All outgoing messages are rendered HTML (see ui.py).
 """
 
 import contextlib
@@ -17,19 +20,14 @@ import re
 import threading
 import time
 import traceback
-from dataclasses import dataclass, field
-from datetime import datetime
+from dataclasses import dataclass
 
 import telebot
 from dotenv import load_dotenv
 
+import assistant
 import ui
-from anthropic_client import chat, reset_session_usage, session_calls, session_summary
-from writer import SCRIPT_SYSTEM_PROMPT
-from analyst import build_system_prompt as build_analyst_prompt
-from analyst import fetch_instagram_data, snapshot_ok
-from researcher import build_system_prompt as build_researcher_prompt
-from researcher import respond as researcher_respond
+from anthropic_client import reset_session_usage, session_calls, session_summary
 
 load_dotenv()
 
@@ -52,51 +50,21 @@ if not ALLOWED_USER_IDS:
     print("WARNING: TELEGRAM_ALLOWED_USER_ID not set — everyone will be denied,")
     print("         and their user id will be printed here. Paste it into .env.")
 
-MAX_HISTORY_MESSAGES = 24
-ANALYST_MAX_TOKENS = 2000
-WRITER_MAX_TOKENS = 4000
-WRITER_MIN_LEN = 200  # retry once if the model returns a stub
-IG_CACHE_TTL = 600  # reuse the IG snapshot when switching agents
-
-NICHES = [
-    ("🏋️ İdman", "İdman"),
-    ("💻 Texnologiya", "Texnologiya"),
-    ("🍳 Yemək", "Yemək"),
-    ("✈️ Səyahət", "Səyahət"),
-    ("🎓 Təhsil", "Təhsil"),
-    ("💼 Biznes", "Biznes"),
+# Home quick-chips: pressing one SENDS the starter phrase as the user's message
+# (it does not switch any mode — the router classifies it like any text).
+CHIPS = [
+    ("🎬 Script", "Mənə çəkilişə hazır bir Reel ssenari yaz."),
+    ("📊 Nəticələrim", "Instagram hesabımda son nəticələri təhlil et."),
+    ("💡 Fikirlər", "Bu həftə üçün hesabımı uyğun 3 Reel fikri ver."),
 ]
-LENGTHS = (15, 30, 45, 60)
-
-QUICK_QUESTIONS = {
-    "analyst": [
-        ("💪 Ən güclü postlar", "Hansı paylaşımlar ən yaxşı nəticə verdi və niyə?"),
-        ("📈 Reach dəyişimi", "Son 30 gündə reach və baxışlar necə dəyişib, səbəbləri nədir?"),
-        ("⏰ Posting tezliyi", "Posting tezliyimi necə tənzimləyim? Nə qədər tez-tez paylaşım edim?"),
-    ],
-    "researcher": [
-        ("🔥 Trend mövzular", "Hesabım üçün cari trend mövzuları göstər."),
-        ("💡 3 Reel fikri", "Bu həftə üçün uyğun 3 Reel fikri ver."),
-        ("🗓 Content plan", "Birlikdə 1 həftəlik content plan quraq."),
-    ],
-}
 
 
 # ---------------------------------------------------------------- state
 
 
 @dataclass
-class Session:
-    mode: str | None = None  # None | "writer" | "analyst" | "researcher"
-    writer_step: str = "topic"
-    writer_answers: dict = field(default_factory=dict)
-    system_prompt: str = ""
-    history: list = field(default_factory=list)
+class Session(assistant.State):
     busy: bool = False
-    username: str | None = None
-    last_file: str | None = None
-    ig_data: str = ""
-    ig_fetched_at: float = 0.0
 
 
 bot = telebot.TeleBot(TELEGRAM_BOT_TOKEN)
@@ -213,69 +181,27 @@ def kb_grid(rows):
 
 
 def kb_home():
-    return kb_grid(
-        [
-            [("✍️ Ssenari yaz", "w"), ("📊 Hesab analizi", "a")],
-            [("🔍 Trend mövzular", "r"), ("ℹ️ Haqqında", "info")],
-        ]
-    )
-
-
-def kb_back():
-    return kb(("⬅️ Geri", "menu"))
-
-
-def kb_cancel():
-    return kb(("❌ Ləğv et", "cancel"))
-
-
-def kb_retry(mode: str):
-    """Error-card keyboard: retry re-runs the mode's entry (refetches IG data)."""
-    return kb_grid([[("🔄 Yenidən cəhd", mode)], [("🏠 Menyu", "menu")]])
-
-
-def kb_writer_niche():
-    rows = [
-        [
-            (t, f"wv:n:{k + i}")
-            for i, (t, _) in enumerate(NICHES[k:k + 3])
-        ]
-        for k in range(0, len(NICHES), 3)
-    ]
-    rows.append([("❌ Ləğv et", "cancel")])
-    return kb_grid(rows)
-
-
-def kb_writer_length():
-    rows = [
-        [(f"⏱ {n} san", f"wv:l:{n}") for n in LENGTHS[k:k + 2]]
-        for k in range(0, len(LENGTHS), 2)
-    ]
-    rows.append([("❌ Ləğv et", "cancel")])
-    return kb_grid(rows)
-
-
-def kb_writer_done():
-    return kb_grid(
-        [
-            [("💾 Faylı yüklə", "file"), ("✍️ Yeni ssenari", "w")],
-            [("🏠 Menyu", "menu")],
-        ]
-    )
-
-
-def kb_quick(mode):
-    chips = QUICK_QUESTIONS.get(mode, [])
-    rows = [
-        [(t, f"q:{k + i}") for i, (t, _) in enumerate(chips[k:k + 2])]
-        for k in range(0, len(chips), 2)
-    ]
-    rows.append([("🔄 Yeni söhbət", "new"), ("🏠 Menyu", "menu")])
+    rows = [[(t, f"chip:{i}")] for i, (t, _) in enumerate(CHIPS)]
+    rows.append([("ℹ️ Haqqında", "info"), ("🔄 Yeni söhbət", "new")])
     return kb_grid(rows)
 
 
 def kb_chat():
     return kb_grid([[("🔄 Yeni söhbət", "new"), ("🏠 Menyu", "menu")]])
+
+
+def kb_script_done():
+    return kb_grid(
+        [
+            [("💾 Faylı yüklə", "file"), ("🔄 Yeni söhbət", "new")],
+            [("🏠 Menyu", "menu")],
+        ]
+    )
+
+
+def kb_retry():
+    """IG error card: retry re-runs the last message (refetches the snapshot)."""
+    return kb_grid([[("🔄 Yenidən cəhd", "retry")], [("🏠 Menyu", "menu")]])
 
 
 # ---------------------------------------------------------------- sending
@@ -359,182 +285,59 @@ def finish(status, frags: list[str], markup=None):
             traceback.print_exc()
 
 
-def reset_session(sess: Session):
-    sess.mode = None
-    sess.writer_step = "topic"
-    sess.writer_answers = {}
-    sess.system_prompt = ""
-    sess.history = []
-    sess.username = None
-
-
-# ---------------------------------------------------------------- modes
-
-
-def enter_writer(sess, chat_id: int):
-    reset_session(sess)
-    sess.mode = "writer"
-    sess.writer_step = "topic"
-    ask(chat_id, ui.writer_start_text(), kb_cancel())
-
-
-def load_ig(sess: Session, chat_id: int):
-    """Return (status_or_None, ig_data). A fresh snapshot resolves instantly."""
-    if sess.ig_data and time.monotonic() - sess.ig_fetched_at < IG_CACHE_TTL:
-        return None, sess.ig_data
-    status = ask(chat_id, "⏳ Instagram məlumatları yüklənir (10–15 san)…")
-    with typing_heartbeat(chat_id):
-        ig_data = fetch_instagram_data()
-    if snapshot_ok(ig_data):  # cache only a complete snapshot, never a partial/error one
-        sess.ig_data, sess.ig_fetched_at = ig_data, time.monotonic()
-    return status, ig_data
-
-
-def deliver(status, chat_id: int, frags: list[str], markup):
-    """Edit the loading card into the result — or send it fresh when cached."""
-    if status is None:
-        ask(chat_id, "".join(frags), markup)
-    else:
-        finish(status, frags, markup)
-
-
-def refuse_ig(status, chat_id: int, mode: str, ig_data: str) -> None:
-    """Incomplete/failed Zernio snapshot: show an error card with a retry button.
-
-    The session stays in menu state (mode None, no system prompt), so the agent
-    never chats against an error string. The raw reason goes to the console.
-    """
-    print(f"[ig] fetch failed ({mode}): {ig_data[:300]}")
-    card = [ui.ig_error_text()]
-    markup = kb_retry(mode)
-    if status is None:  # cached path can't fail (cache stores only complete snapshots)
-        ask(chat_id, "".join(card), markup)
-    else:
-        finish(status, card, markup)
-
-
-def enter_analyst(sess, chat_id: int):
-    reset_session(sess)
-    status, ig_data = load_ig(sess, chat_id)
-    if not snapshot_ok(ig_data):
-        refuse_ig(status, chat_id, "a", ig_data)
-        return
-    sess.system_prompt = build_analyst_prompt(ig_data)
-    m = re.search(r"Username:\s*(\S+)", ig_data)
-    sess.username = m.group(1) if m else None
-    sess.mode = "analyst"
-    deliver(status, chat_id, [ui.analyst_ready_text(sess.username)], kb_quick("analyst"))
-
-
-def enter_researcher(sess, chat_id: int):
-    reset_session(sess)
-    status, ig_data = load_ig(sess, chat_id)
-    if not snapshot_ok(ig_data):
-        refuse_ig(status, chat_id, "r", ig_data)
-        return
-    sess.system_prompt = build_researcher_prompt(ig_data)
-    m = re.search(r"Username:\s*(\S+)", ig_data)
-    sess.username = m.group(1) if m else None
-    sess.mode = "researcher"
-    deliver(
-        status,
-        chat_id,
-        [ui.researcher_ready_text(sess.username)],
-        kb_quick("researcher"),
-    )
-
-
-# ---------------------------------------------------------------- writer
-
-
-def writer_text(chat_id: int, sess: Session, text: str):
-    answers = sess.writer_answers
-    if sess.writer_step == "topic":
-        answers["topic"] = text
-        sess.writer_step = "niche"
-        ask(chat_id, ui.writer_niche_text(), kb_writer_niche())
-    elif sess.writer_step == "niche":
-        answers["niche"] = text
-        sess.writer_step = "length"
-        ask(chat_id, ui.writer_length_text(), kb_writer_length())
-    else:
-        answers["length"] = text
-        status = ask(chat_id, "⏳ <b>Ssenari yazılır…</b>\n<i>Adətən 10–30 san çəkir.</i>")
-        writer_generate(chat_id, sess, status)
-
-
-def writer_generate(chat_id: int, sess: Session, status):
-    a = sess.writer_answers
-    user_prompt = (
-        f"Topic: {a.get('topic', '')}\n"
-        f"Niche: {a.get('niche', '')}\n"
-        f"Target length: {a.get('length', '')} seconds"
-    )
-    with typing_heartbeat(chat_id):
-        script = chat(SCRIPT_SYSTEM_PROMPT, user_prompt, max_tokens=WRITER_MAX_TOKENS)
-        if len(script.strip()) < WRITER_MIN_LEN:
-            script = chat(SCRIPT_SYSTEM_PROMPT, user_prompt, max_tokens=WRITER_MAX_TOKENS)
-
-    os.makedirs("outputs", exist_ok=True)
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    filepath = f"outputs/script_{timestamp}.txt"
-    with open(filepath, "w", encoding="utf-8") as f:
-        f.write(script)
-    sess.last_file = filepath
-
-    meta = f"{a.get('topic', '')} · {a.get('niche', '')} · {a.get('length', '')} san"
-    frags = ui.render_script(script, meta)
-    frags.append(f"\n💾 <i>Fayl: {ui.esc(filepath)}</i>")
-
-    sess.writer_step = "topic"
-    sess.writer_answers = {}
-    finish(status, frags, kb_writer_done())
-
-
 # ---------------------------------------------------------------- turns
 
 
-def analyst_turn(chat_id: int, sess: Session, text: str, status):
-    with typing_heartbeat(chat_id):
-        answer = chat(
-            sess.system_prompt,
-            text,
-            history=sess.history,
-            cache_system=True,
-            max_tokens=ANALYST_MAX_TOKENS,
-        )
-    sess.history.append({"role": "user", "content": text})
-    sess.history.append({"role": "assistant", "content": answer})
-    if len(sess.history) > MAX_HISTORY_MESSAGES:
-        del sess.history[: len(sess.history) - MAX_HISTORY_MESSAGES]
-    finish(status, ui.text_to_fragments(answer), kb_chat())
-
-
-def researcher_turn(chat_id: int, sess: Session, text: str, status):
-    with typing_heartbeat(chat_id):
-        answer = researcher_respond(sess.system_prompt, sess.history, text)
-    finish(status, ui.text_to_fragments(answer), kb_chat())
+def _ig_fresh(sess: Session) -> bool:
+    return bool(
+        sess.ig_data
+        and time.monotonic() - sess.ig_fetched_at < assistant.IG_CACHE_TTL
+    )
 
 
 def run_turn(chat_id: int, sess: Session, text: str, edit=None):
-    if sess.mode == "analyst":
-        status = ask(chat_id, "⏳ <b>Cavab hazırlanır…</b>", None, edit=edit)
-        analyst_turn(chat_id, sess, text, status)
-    elif sess.mode == "researcher":
-        status = ask(chat_id, "⏳ <b>Cavab hazırlanır…</b>", None, edit=edit)
-        researcher_turn(chat_id, sess, text, status)
+    """Route + answer one message; render the reply (or the IG error card)."""
+    sess.last_text = text
+    status_text = (
+        "⏳ <b>Cavab hazırlanır…</b>"
+        if _ig_fresh(sess)
+        else "⏳ <b>Instagram məlumatları yoxlanılır…</b>\n<i>İlk mesaj bir az çəkə bilər.</i>"
+    )
+    status = ask(chat_id, status_text, None, edit=edit)
+
+    with typing_heartbeat(chat_id):
+        reply = assistant.respond(text, sess)
+
+    if reply.ig_missing:
+        finish(status, [ui.ig_error_text()], kb_retry())
+        return
+
+    frags = ui.text_to_fragments(reply.text)
+    if reply.filepath:
+        frags.append(f"\n💾 <i>Fayl: {ui.esc(reply.filepath)}</i>")
+        finish(status, frags, kb_script_done())
+    else:
+        finish(status, frags, kb_chat())
 
 
-# ---------------------------------------------------------------- dispatch
-
-
-def go_home(sess, chat_id: int):
-    """Navigation only ever SENDS a fresh home card — never edits content."""
+def go_home(sess: Session, chat_id: int):
+    """Home card; clears the shared history and reports/resets the cost meter."""
     if session_calls():  # report what the last block of work cost, then start over
         print(session_summary())
         reset_session_usage()
-    reset_session(sess)
+    sess.history = []
+    sess.last_text = ""
     ask(chat_id, ui.home_text(), kb_home())
+
+
+def new_chat(sess: Session, chat_id: int):
+    """🔄 Yeni söhbət — clear the shared history, stay where we are."""
+    sess.history = []
+    sess.last_text = ""
+    ask(chat_id, ui.new_chat_text(), kb_chat())
+
+
+# ---------------------------------------------------------------- dispatch
 
 
 def dispatch_text(message, sess):
@@ -548,12 +351,7 @@ def dispatch_text(message, sess):
         go_home(sess, chat_id)
         return
 
-    if sess.mode == "writer":
-        writer_text(chat_id, sess, text)
-    elif sess.mode in ("analyst", "researcher"):
-        run_turn(chat_id, sess, text)
-    else:
-        ask(chat_id, ui.home_text(), kb_home())
+    run_turn(chat_id, sess, text)
 
 
 def dispatch_cb(call, sess):
@@ -566,54 +364,12 @@ def dispatch_cb(call, sess):
     if data == "menu":
         go_home(sess, chat_id)
     elif data == "info":
-        ask(chat_id, ui.about_text(), kb_back())
-    elif data == "cancel":
-        go_home(sess, chat_id)
-    elif data == "w":
-        enter_writer(sess, chat_id)
-    elif data == "a":
-        enter_analyst(sess, chat_id)
-    elif data == "r":
-        enter_researcher(sess, chat_id)
-    elif data.startswith("wv:n:"):
-        if sess.mode != "writer" or sess.writer_step != "niche":
-            return
-        idx = int(data.rsplit(":", 1)[1])
-        sess.writer_answers["niche"] = NICHES[idx][1]
-        sess.writer_step = "length"
-        ask(chat_id, ui.writer_length_text(), kb_writer_length(), edit=edit)
-    elif data.startswith("wv:l:"):
-        if sess.mode != "writer" or sess.writer_step != "length":
-            return
-        sess.writer_answers["length"] = data.rsplit(":", 1)[1]
-        status = ask(
-            chat_id,
-            "⏳ <b>Ssenari yazılır…</b>\n<i>Adətən 10–30 san çəkir.</i>",
-            None,
-            edit=edit,
-        )
-        writer_generate(chat_id, sess, status)
-    elif data.startswith("q:"):
-        if sess.mode not in ("analyst", "researcher"):
-            return
-        idx = int(data.split(":", 1)[1])
-        chips = QUICK_QUESTIONS.get(sess.mode, [])
-        if idx >= len(chips):
-            return
-        run_turn(chat_id, sess, chips[idx][1], edit=edit)
+        ask(chat_id, ui.about_text(), kb(("⬅️ Geri", "menu")))
     elif data == "new":
-        if sess.mode == "analyst":
-            sess.history = []
-            ask(chat_id, ui.analyst_ready_text(sess.username), kb_quick("analyst"))
-        elif sess.mode == "researcher":
-            sess.history = []
-            ask(
-                chat_id,
-                ui.researcher_ready_text(sess.username),
-                kb_quick("researcher"),
-            )
-        elif sess.mode == "writer":
-            enter_writer(sess, chat_id)
+        new_chat(sess, chat_id)
+    elif data == "retry":
+        if sess.last_text:
+            run_turn(chat_id, sess, sess.last_text, edit=edit)
         else:
             go_home(sess, chat_id)
     elif data == "file":
@@ -627,6 +383,12 @@ def dispatch_cb(call, sess):
                 )
         else:
             bot.send_message(chat_id, "⛔ Fayl tapılmadı.")
+    elif data.startswith("chip:"):
+        idx = int(data.split(":", 1)[1])
+        if idx >= len(CHIPS):
+            return
+        # The chip sends its starter phrase as the user's own message.
+        run_turn(chat_id, sess, CHIPS[idx][1], edit=edit)
 
 
 # ---------------------------------------------------------------- handlers
@@ -653,7 +415,7 @@ def text_handler(message, sess):
 @bot.message_handler(content_types=["sticker", "photo", "video", "document", "voice", "audio", "animation", "location", "contact"])
 @guard
 def media_handler(message, sess):
-    bot.reply_to(message, "🔎 Yalnız mətn mesajları dəstəklənir.\nMenyudan agent seçin:", reply_markup=kb_home())
+    bot.reply_to(message, "🔎 Yalnız mətn mesajları dəstəklənir.\nAşağıdan seçin:", reply_markup=kb_home())
 
 
 def main():

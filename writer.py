@@ -1,11 +1,17 @@
-import os
-from datetime import datetime
-from anthropic_client import chat
+from analyst import snapshot_ok
 
-SCRIPT_SYSTEM_PROMPT = """You are the Writer agent for a social media content lab.
-Turn the given topic, niche, and target length into a complete, ready-to-film Instagram Reel script.
+WRITER_CORE = """You are the Writer agent for a social media content lab.
+Turn the user's topic into a complete, ready-to-film Instagram Reel script.
 The creator must be able to read your output and start filming immediately — no placeholders
 ("insert your own example here"), no alternate versions — one clean script only.
+
+TOPIC & LENGTH:
+- The topic comes from the user's message. If it is missing or too vague to write
+  from, ask exactly ONE short question for it and stop — write nothing else yet.
+- Target length is 30 seconds by default; use another length only when the user
+  names one explicitly.
+- When their Instagram account data is present below, match the script to their
+  niche, audience, and what has already worked on their account.
 
 SCRIPT CONVENTIONS:
 - Hook must land in the first 1-2 seconds. No slow intros, no "hey guys welcome back."
@@ -14,7 +20,7 @@ SCRIPT CONVENTIONS:
 - On-screen text cues where they naturally reinforce the hook or a key point.
 - End with a specific call-to-action tied to the content (comment, save, follow, share) —
   never a generic "like and subscribe".
-- Total runtime must match the requested target length (15-60 sec is typical for Reels).
+- Total runtime must match the target length (15-60 sec is typical for Reels).
 
 OUTPUT — plain text with these sections, nothing else (no preamble, no explanation):
 SENAR: beat-by-beat script with rough timings and on-screen text cues
@@ -23,22 +29,15 @@ HƏŞTEQLƏR: 5-8 relevant hashtags, mix of broad and niche
 
 Write everything in Azerbaijani language. Be concise — padding costs tokens nobody asked for."""
 
-def run():
-    topic = input("Mövzu: ").strip()
-    niche = input("Niş (məs. idman, texnologiya, yemək): ").strip()
-    length = input("Müddət saniyə ilə (məs. 30, 60): ").strip()
+_DATA_SECTION = """
+=== THEIR INSTAGRAM DATA ===
+{data}
+=== END DATA ==="""
 
-    user_prompt = f"Topic: {topic}\nNiche: {niche}\nTarget length: {length} seconds"
 
-    print("\nSsenari yazılır...")
-    script = chat(SCRIPT_SYSTEM_PROMPT, user_prompt, max_tokens=4000)
-
-    print("\n--- SENAR ---\n")
-    print(script)
-
-    os.makedirs("outputs", exist_ok=True)
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    filepath = f"outputs/script_{timestamp}.txt"
-    with open(filepath, "w", encoding="utf-8") as f:
-        f.write(script)
-    print(f"\nYadda saxlanıldı: {filepath}")
+def build_writer_prompt(ig_data: str = "") -> str:
+    """Prompt with the account data when the snapshot is complete; otherwise a
+    data-free prompt — an error string must never be injected as data."""
+    if snapshot_ok(ig_data):
+        return WRITER_CORE + _DATA_SECTION.replace("{data}", ig_data)
+    return WRITER_CORE

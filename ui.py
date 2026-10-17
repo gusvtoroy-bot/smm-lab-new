@@ -204,18 +204,10 @@ def render_script(raw: str, meta: str | None = None) -> list[str]:
 def home_text() -> str:
     return (
         "⚡ <b>SMM Məzmun Laboratoriyası</b>\n"
-        "<i>Instagram məzmununuz üçün 3 AI agent — bir söhbətdə.</i>\n"
+        "<i>Bir söhbət, üç imkan — agent seçməyə ehtiyac yoxdur.</i>\n"
         "\n"
-        "✍️ <b>Ssenari yaz</b>\n"
-        "Mövzudan çəkilişə hazır Reel ssenarisi\n"
-        "\n"
-        "📊 <b>Hesab analizi</b>\n"
-        "Real Instagram statistikanıza əsaslanan təhlil\n"
-        "\n"
-        "🔍 <b>Trend mövzular</b>\n"
-        "Aktual trendlər əsasında yeni ideyalar\n"
-        "\n"
-        "Başlamaq üçün aşağıdan seçin 👇"
+        "Sadəcə yazın: ssenari, hesab təhlili və ya trend ideyalar.\n"
+        "Aşağıdakı düymələr yalnız sürətli başlanğıcdır 👇"
     )
 
 
@@ -223,51 +215,21 @@ def about_text() -> str:
     return (
         "ℹ️ <b>Haqqında</b>\n"
         "────────────────────────\n"
-        "✍️ <b>Writer</b> — mövzudan çəkilişə hazır ssenari, kapyon və həşteqlər\n"
-        "📊 <b>Analyst</b> — Zernio üzərindən real Instagram məlumatlarınız əsasında analiz\n"
-        "🔍 <b>Researcher</b> — cari trendlərlə beyin fırtınası\n\n"
+        "Bot sizə bir söhbətdə kömək edir:\n"
+        "🎬 <b>Ssenari</b> — çəkilişə hazır Reel ssenarisi, kapyon və həşteqlər\n"
+        "📊 <b>Təhlil</b> — Zernio üzərindən real Instagram məlumatlarınız əsasında analiz\n"
+        "💡 <b>Fikirlər</b> — cari trendlərlə beyin fırtınası\n\n"
         "🔒 Bot yalnız sizin hesabınız üçün açıqdır.\n"
-        "⚙️ Model: <code>claude-sonnet-5-5</code>\n"
+        "⚙️ Model: <code>claude-sonnet-5-5</code> (ruter: <code>claude-haiku-5-5</code>)\n"
         "<i>Xərclər konsolda göstərilir.</i>"
     )
 
 
-def writer_start_text() -> str:
+def new_chat_text() -> str:
     return (
-        "✍️ <b>Ssenari yaz</b>\n"
+        "🔄 <b>Yeni söhbət başladı</b>\n"
         "────────────────────────\n"
-        "Ssenarini yazmaq üçün 3 sadə sual.\n\n"
-        "<b>1/3 · Mövzu</b>\n"
-        "Nə haqqında video çəkmək istəyirsiniz?\n"
-        "<code>Məs.: uşaqlarda kitab oxumağın faydaları</code>"
-    )
-
-
-def writer_niche_text() -> str:
-    return (
-        "<b>2/3 · Niş</b>\n"
-        "────────────────────────\n"
-        "Hansı sahəyə aiddir?\n"
-        "<i>Düymə seçin və ya birbaşa yazın.</i>"
-    )
-
-
-def writer_length_text() -> str:
-    return (
-        "<b>3/3 · Müddət</b>\n"
-        "────────────────────────\n"
-        "Video neçə saniyə olsun?"
-    )
-
-
-def analyst_ready_text(username: str | None = None) -> str:
-    who = f" (<code>@{esc(username)}</code>)" if username else ""
-    return (
-        "📊 <b>Hesab analizi</b>\n"
-        "────────────────────────\n"
-        f"✅ Instagram məlumatları yükləndi{who}.\n"
-        "💬 İstənilən sualı yazın — cavablar real məlumatlara əsaslanacaq.\n\n"
-        "<i>Sual nümunələri:</i>"
+        "Yaddaş təmizləndi. Nədən başlayaq?"
     )
 
 
@@ -278,17 +240,6 @@ def ig_error_text() -> str:
         "Zernio ilə əlaqə qurula bilmədi — agent işə salınmadı.\n"
         "Bir az sonra <b>Yenidən cəhd</b> edə bilərsiniz.\n\n"
         "<i>Detallar konsolda göstərilir.</i>"
-    )
-
-
-def researcher_ready_text(username: str | None = None) -> str:
-    who = f" (<code>@{esc(username)}</code>)" if username else ""
-    return (
-        "🔍 <b>Trend mövzular</b>\n"
-        "────────────────────────\n"
-        f"✅ Hesab məlumatları yüklənildi{who}.\n"
-        "🧠 İdeyanızı yazın — birlikdə inkişaf etdirək.\n\n"
-        "<i>Sual nümunələri:</i>"
     )
 
 

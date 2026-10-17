@@ -3,7 +3,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 
-from anthropic_client import chat, http_session
+from anthropic_client import http_session
 
 ZERNIO_API_KEY = os.getenv("ZERNIO_API_KEY")
 BASE_URL = "https://zernio.com/api/v1"
@@ -31,9 +31,17 @@ RULES:
 === END DATA ==="""
 
 
-def build_system_prompt(ig_data: str) -> str:
-    """Inject the data block. Uses replace() (not str.format) so any literal
-    braces in the data pass through untouched."""
+def build_system_prompt(ig_data: str = "") -> str:
+    """Inject the data block when the snapshot is complete; otherwise return a
+    data-free prompt — an error string must never be injected as data.
+
+    Uses replace() (not str.format) so any literal braces in the data pass
+    through untouched.
+    """
+    if not snapshot_ok(ig_data):
+        return CHAT_SYSTEM_PROMPT_TEMPLATE.replace(
+            "\n\n=== INSTAGRAM DATA ===\n{data}\n=== END DATA ===", ""
+        )
     return CHAT_SYSTEM_PROMPT_TEMPLATE.replace("{data}", ig_data)
 
 
@@ -209,26 +217,3 @@ def fetch_instagram_data():
         return "No Instagram data could be fetched."
 
     return "\n\n".join(all_data)
-
-
-def run():
-    print("Zernio üzərindən Instagram məlumatları yüklənir (bir az çəkə bilər)...")
-    ig_data = fetch_instagram_data()
-    if not snapshot_ok(ig_data):
-        print(f"\nXəta: Instagram məlumatları yüklənmədi:\n{ig_data}\n")
-        return
-
-    system_prompt = build_system_prompt(ig_data)
-    print("\nInstagram məlumatları yükləndi. Hesabınız haqqında istənilən sualı verin!")
-    print("(Çıxış üçün 'quit' yazın)\n")
-
-    while True:
-        question = input("Sən: ").strip()
-        if question.lower() in ("quit", "exit", "q"):
-            break
-        if not question:
-            continue
-
-        print("Düşünür...", end="", flush=True)
-        answer = chat(system_prompt, question, cache_system=True, max_tokens=2000)
-        print(f"\rAnalyst: {answer}\n")
