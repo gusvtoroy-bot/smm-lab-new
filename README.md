@@ -80,7 +80,14 @@ and must not be used as the start command.
 
 ### Notes for hosting
 
-- Sessions are in memory — a restart clears every conversation.
+- Answers stream: the bot edits the status card with the text as it is
+  generated (~1 edit/sec), so replies start appearing in ~2 s instead of
+  waiting for the whole answer.
+- The Instagram snapshot is fetched in the background at startup and
+  refreshed every 10 min — messages never wait on Zernio (only the analyze
+  route does a blocking fetch when no snapshot exists yet).
+- Sessions are in memory — a restart clears every conversation (the IG
+  snapshot is re-fetched in the background after a restart).
 - `outputs/` is created automatically at runtime and is git-ignored.
 - Budgets are printed to the logs on every call: look for
   `[tokens in=… → ~$x / budget $y]` (router calls show as `[router …]`).
@@ -91,11 +98,11 @@ and must not be used as the start command.
 
 ## Project layout
 
-- `main.py` — unified CLI chat (same flow as the bot)
-- `telegram_bot.py` — Telegram interface (inline-keyboard UI, quick chips)
-- `assistant.py` — the unified core: routing → prompt selection → answer, one shared history
+- `main.py` — unified CLI chat (same flow as the bot; streams answers)
+- `telegram_bot.py` — Telegram interface (inline-keyboard UI, quick chips; answers stream into the status card ~1 edit/sec)
+- `assistant.py` — the unified core: routing → prompt selection → streamed answer, one shared history
 - `router.py` — Haiku router: classifies each message (script / analyze / ideas / chat)
-- `writer.py` / `analyst.py` / `researcher.py` — the specialized prompts + Instagram data fetching
-- `anthropic_client.py` — shared Claude client, per-model pricing, prompt caching, cost metering
+- `writer.py` / `analyst.py` / `researcher.py` — the specialized prompts + Instagram data fetching (`analyst` also keeps one shared snapshot, fetched in the background and refreshed when stale)
+- `anthropic_client.py` — shared Claude client (SSE streaming, retries), per-model pricing, prompt caching, cost metering
 - `ui.py` — Telegram HTML rendering and message splitting
-- `tests/` — unit tests (router parsing/fallback, per-model cost math)
+- `tests/` — unit tests (router parsing/fallback, cost math, streaming, snapshot cache)

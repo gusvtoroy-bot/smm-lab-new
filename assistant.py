@@ -1,31 +1,35 @@
 """Unified assistant core — one chat, one shared history, Haiku-routed.
 
-Both entry points (the CLI in main.py and the Telegram bot) call respond(),
-which classifies the message with router.route(), picks the matching
-specialized system prompt, and always runs the answer on Sonnet 5.5.
+Both entry points (the CLI in main.py and the Telegram bot) drive
+respond_stream(), which classifies the message with router.route(), picks the
+matching specialized system prompt, and streams the Sonnet answer token by
+token so the UI can show text while it is still being generated.
 
 The conversation history is SHARED across routes and kept identical so prompt
 caching keeps working — only the system prompt changes per route. Web search
-is enabled on the "ideas" route only.
+is enabled on the "ideas" route only. Instagram data comes from analyst's
+shared background-fetched snapshot and never blocks a message — only the
+"analyze" route ever fetches synchronously, and only with an empty cache.
 """
 
 import os
-import time
 from dataclasses import dataclass, field
 from datetime import datetime
 
+import analyst
 import router
 from analyst import build_system_prompt as build_analyst_prompt
-from analyst import fetch_instagram_data, snapshot_ok
-from anthropic_client import chat, chat_with_web_search
+from analyst import snapshot_ok
+from anthropic_client import chat_stream
 from researcher import MAX_SEARCHES_PER_CALL
 from researcher import build_system_prompt as build_researcher_prompt
 from writer import build_writer_prompt
 
 MAX_HISTORY_MESSAGES = 24  # shared across all routes
-IG_CACHE_TTL = 600  # reuse the IG snapshot across messages
 ANALYST_MAX_TOKENS = 2000
 DEFAULT_MAX_TOKENS = 4000
+IDEAS_BUDGET = 0.15  # includes up to 2 server-side searches ($0.01 each)
+DEFAULT_BUDGET = 0.10
 
 # "chat" route — general questions, small talk, follow-ups that fit no agent.
 GENERAL_PROMPT = """You are the SMM Content Lab assistant — one social media expert
@@ -45,10 +49,16 @@ class State:
     """Per-user conversation state (the Telegram Session extends this)."""
 
     history: list = field(default_factory=list)
-    ig_data: str = ""
-    ig_fetched_at: float = 0.0
     last_file: str | None = None
     last_text: str = ""
+
+
+@dataclass
+class Delta:
+    """One streamed step: the route once known, then the text chunks."""
+
+    chunk: str = ""
+    route: str | None = None
 
 
 @dataclass
@@ -59,20 +69,6 @@ class Reply:
     route: str
     filepath: str | None = None  # set when a script was saved to outputs/
     ig_missing: bool = False  # analyze route without a complete snapshot
-
-
-def ensure_ig(state: State) -> str:
-    """Fetch the IG snapshot on first use; reuse it while the cache is fresh.
-
-    Only a COMPLETE snapshot is cached — a failed/partial fetch is never stored,
-    so the next message tries again. Returns the data (or an error string).
-    """
-    if state.ig_data and time.monotonic() - state.ig_fetched_at < IG_CACHE_TTL:
-        return state.ig_data
-    ig_data = fetch_instagram_data()
-    if snapshot_ok(ig_data):
-        state.ig_data, state.ig_fetched_at = ig_data, time.monotonic()
-    return ig_data
 
 
 def _system_prompt(route: str, ig_data: str) -> str:
@@ -103,41 +99,48 @@ def _save_script(answer: str, state: State) -> str | None:
     return filepath
 
 
-def respond(text: str, state: State) -> Reply:
-    """Route one message and answer it. Never raises on routing failures.
+def respond_stream(text: str, state: State):
+    """Stream one answer: yields Delta(route=…) first, then Delta(chunk=…)s.
 
-    The caller is responsible for keeping the UI alive during the call
-    (the bot wraps this in a typing heartbeat).
+    Returns the final Reply (via StopIteration). Routing never crashes; an
+    API failure mid-answer propagates to the caller, which shows an error
+    card — history is not appended in that case. Instagram data is read from
+    analyst's shared cache and never blocks, except the "analyze" route with
+    an empty cache (the one place a message waits on Zernio).
     """
-    ig_data = ensure_ig(state)
-
     route = router.route(text, state.history)
     state.last_text = text
+    yield Delta(route=route)
+
+    ig_data = analyst.cached_snapshot()
 
     # Only "analyze" requires the snapshot; script/ideas/chat work regardless.
-    if route == "analyze" and not snapshot_ok(ig_data):
-        print(f"[ig] analyze blocked, snapshot incomplete: {ig_data[:300]}")
-        return Reply(text="", route=route, ig_missing=True)
+    if route == "analyze":
+        if not snapshot_ok(ig_data):
+            print("[ig] analyze with empty cache — fetching snapshot now")
+            ig_data = analyst.fetch_now()
+        if not snapshot_ok(ig_data):
+            print(f"[ig] analyze blocked, snapshot incomplete: {ig_data[:300]}")
+            return Reply(text="", route=route, ig_missing=True)
 
     system_prompt = _system_prompt(route, ig_data)
 
-    if route == "ideas":
-        answer = chat_with_web_search(
-            system_prompt,
-            text,
-            max_uses=MAX_SEARCHES_PER_CALL,
-            history=state.history,
-            cache_system=True,
-        )
-    else:
-        answer = chat(
-            system_prompt,
-            text,
-            history=state.history,
-            cache_system=True,
-            max_tokens=ANALYST_MAX_TOKENS if route == "analyze" else DEFAULT_MAX_TOKENS,
-        )
+    stream = chat_stream(
+        system_prompt,
+        text,
+        history=state.history,
+        cache_system=True,
+        max_tokens=ANALYST_MAX_TOKENS if route == "analyze" else DEFAULT_MAX_TOKENS,
+        budget=IDEAS_BUDGET if route == "ideas" else DEFAULT_BUDGET,
+        max_uses=MAX_SEARCHES_PER_CALL if route == "ideas" else None,
+    )
 
+    pieces: list[str] = []
+    for piece in stream:
+        pieces.append(piece)
+        yield Delta(chunk=piece)
+
+    answer = "".join(pieces)
     _append(state.history, text, answer)
 
     filepath = None
@@ -145,3 +148,13 @@ def respond(text: str, state: State) -> Reply:
         filepath = _save_script(answer, state)
 
     return Reply(text=answer, route=route, filepath=filepath)
+
+
+def respond(text: str, state: State) -> Reply:
+    """Non-streaming convenience wrapper: drain respond_stream() and return."""
+    stream = respond_stream(text, state)
+    while True:
+        try:
+            next(stream)
+        except StopIteration as stop:
+            return stop.value

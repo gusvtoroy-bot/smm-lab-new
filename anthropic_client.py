@@ -1,3 +1,4 @@
+import json
 import os
 import threading
 import time
@@ -323,37 +324,134 @@ def chat(
     return _extract_text(data)
 
 
-def chat_with_web_search(
+# ----------------------------------------------------------------- streaming
+
+
+def _sse_events(resp):
+    """Parse an SSE byte stream into JSON event dicts ("data: {...}" lines).
+
+    Non-data lines (comments, event names, blank keep-alives) and malformed
+    payloads are skipped — one bad line must never kill a live answer.
+    """
+    for raw in resp.iter_lines():
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8", "replace")
+        if not raw.startswith("data:"):
+            continue
+        payload = raw[5:].strip()
+        if not payload:
+            continue
+        try:
+            yield json.loads(payload)
+        except ValueError:
+            continue
+
+
+def _stream_post(payload: dict, budget: float, timeout: int, model: str = MODEL,
+                 tag: str | None = None):
+    """Open a streaming Messages request; retry everything before first byte.
+
+    Same retry policy as _post() for failures that can happen BEFORE the
+    stream starts (connection errors, 429/500/529). Once bytes flow, errors
+    are raised to the caller — a half-generated answer is never retried.
+    Returns the opened response (iter_lines over SSE events).
+    """
+    last_error = "unknown"
+    for attempt in range(_MAX_ATTEMPTS):
+        try:
+            resp = http_session().post(
+                "https://api.anthropic.com/v1/messages",
+                headers=HEADERS,
+                json=payload,
+                timeout=timeout,
+                stream=True,
+            )
+        except (requests.ConnectionError, requests.Timeout) as e:
+            last_error = f"network error: {e}"
+            if attempt < _MAX_ATTEMPTS - 1:
+                time.sleep(_retry_delay(attempt))
+                continue
+            raise AnthropicAPIError(
+                f"Anthropic unreachable after {_MAX_ATTEMPTS} attempts — {last_error}"
+            ) from e
+
+        if resp.status_code in _RETRYABLE_STATUS and attempt < _MAX_ATTEMPTS - 1:
+            last_error = f"HTTP {resp.status_code}: {(resp.text or '')[:300]}"
+            resp.close()
+            time.sleep(_retry_delay(attempt, resp))
+            continue
+
+        if not resp.ok:
+            raise AnthropicAPIError(
+                f"Anthropic API error (HTTP {resp.status_code}): {(resp.text or '')[:300]}"
+            )
+        return resp
+
+    raise AnthropicAPIError(
+        f"Anthropic API failed after {_MAX_ATTEMPTS} attempts — {last_error}"
+    )
+
+
+def chat_stream(
     system_prompt: str,
     user_prompt: str,
-    max_uses: int = 2,
     *,
     history=None,
     cache_system: bool = False,
     max_tokens: int = 4000,
-    budget: float = 0.15,
-    timeout: int = 300,
-    usage_out: dict | None = None,
+    budget: float = 0.10,
+    timeout: int = 120,
     model: str = MODEL,
+    effort: str = "medium",
     tag: str | None = None,
-) -> str:
-    """Chat with Claude's server-side web search tool for up-to-date internet data."""
+    max_uses: int | None = None,  # set to enable the server-side web search tool
+):
+    """Stream a chat completion: yields text deltas as they arrive.
+
+    Same contract as chat() minus usage_out — cost is reported to the session
+    meter when the stream finishes (usage arrives incrementally: input tokens
+    in message_start, output tokens in the final message_delta). `max_uses`
+    enables the web_search tool (ideas route). `timeout` is requests' read
+    timeout, i.e. the maximum GAP between bytes, so a slow generation is
+    never cut off mid-answer.
+    """
     payload = {
         "model": model,
         "max_tokens": max_tokens,
-        "output_config": {"effort": "medium"},
+        "stream": True,
+        "output_config": {"effort": effort},
         "system": _build_system(system_prompt, cache_system),
         "messages": _build_messages(history, user_prompt, cache=cache_system),
-        "tools": [
+    }
+    if max_uses is not None:
+        payload["tools"] = [
             {
                 "type": "web_search_20260318",
                 "name": "web_search",
                 "max_uses": max_uses,
                 "response_inclusion": "excluded",
             }
-        ],
-    }
+        ]
 
-    data = _post(payload, budget, timeout, model, tag)
-    _fill_usage(usage_out, data, model)
-    return _extract_text(data)
+    resp = _stream_post(payload, budget, timeout, model, tag)
+    usage: dict = {}
+    try:
+        for event in _sse_events(resp):
+            kind = event.get("type")
+            if kind == "message_start":
+                usage.update(event.get("message", {}).get("usage", {}))
+            elif kind == "content_block_delta":
+                delta = event.get("delta", {})
+                if delta.get("type") == "text_delta":
+                    yield delta.get("text") or ""
+            elif kind == "message_delta":
+                usage.update(event.get("usage", {}))
+            elif kind == "error":
+                err = event.get("error", {})
+                raise AnthropicAPIError(
+                    f"Anthropic stream error: {err.get('type', '?')}: "
+                    f"{str(err.get('message', ''))[:300]}"
+                )
+    finally:
+        resp.close()
+    _report({"usage": usage}, budget, model, tag)

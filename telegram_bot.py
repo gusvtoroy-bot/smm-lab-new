@@ -25,6 +25,7 @@ from dataclasses import dataclass
 import telebot
 from dotenv import load_dotenv
 
+import analyst
 import assistant
 import ui
 from anthropic_client import reset_session_usage, session_calls, session_summary
@@ -288,25 +289,62 @@ def finish(status, frags: list[str], markup=None):
 # ---------------------------------------------------------------- turns
 
 
-def _ig_fresh(sess: Session) -> bool:
-    return bool(
-        sess.ig_data
-        and time.monotonic() - sess.ig_fetched_at < assistant.IG_CACHE_TTL
-    )
+# ~1 live edit per second (Telegram asks for no more than one edit/second per
+# message); skips edits when nothing new arrived so the stream never spams.
+STREAM_EDIT_SECONDS = 1.05
+
+
+def _preview(status, partial: str) -> None:
+    """Edit the status card with the answer streamed so far (first chunk only).
+
+    Never raises — a flood-limited or unchanged edit must not break the stream.
+    """
+    if not partial.strip():
+        return
+    try:
+        chunks = ui.pack(ui.text_to_fragments(partial))
+        if not chunks:
+            return
+        bot.edit_message_text(
+            chunks[0],
+            chat_id=status.chat.id,
+            message_id=status.message_id,
+            parse_mode="HTML",
+            disable_web_page_preview=True,
+        )
+    except Exception:
+        pass
 
 
 def run_turn(chat_id: int, sess: Session, text: str, edit=None):
-    """Route + answer one message; render the reply (or the IG error card)."""
-    sess.last_text = text
+    """Route + answer one message, streaming the reply into the status card."""
     status_text = (
         "⏳ <b>Cavab hazırlanır…</b>"
-        if _ig_fresh(sess)
+        if analyst.snapshot_fresh()
         else "⏳ <b>Instagram məlumatları yoxlanılır…</b>\n<i>İlk mesaj bir az çəkə bilər.</i>"
     )
     status = ask(chat_id, status_text, None, edit=edit)
 
     with typing_heartbeat(chat_id):
-        reply = assistant.respond(text, sess)
+        stream = assistant.respond_stream(text, sess)
+        partial = ""
+        reply = None
+        last_edit = 0.0
+        shown = 0
+        while True:
+            try:
+                delta = next(stream)
+            except StopIteration as stop:
+                reply = stop.value
+                break
+            if not delta.chunk:
+                continue
+            partial += delta.chunk
+            now = time.monotonic()
+            if now - last_edit >= STREAM_EDIT_SECONDS and len(partial) > shown:
+                last_edit = now
+                shown = len(partial)
+                _preview(status, partial)
 
     if reply.ig_missing:
         finish(status, [ui.ig_error_text()], kb_retry())
@@ -421,6 +459,7 @@ def media_handler(message, sess):
 def main():
     ids = ", ".join(str(i) for i in sorted(ALLOWED_USER_IDS)) or "NONE"
     print(f"SMM Telegram bot started (allowed user ids: {ids})")
+    analyst.start_prefetch()  # warm the IG snapshot so the first message is instant
     bot.infinity_polling(timeout=30, long_polling_timeout=30)
 
 

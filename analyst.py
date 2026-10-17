@@ -1,4 +1,5 @@
 import os
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
@@ -9,6 +10,8 @@ ZERNIO_API_KEY = os.getenv("ZERNIO_API_KEY")
 BASE_URL = "https://zernio.com/api/v1"
 HEADERS = {"Authorization": f"Bearer {ZERNIO_API_KEY}"}
 MAX_WORKERS = 2  # Zernio 429s on bursts; 2 in flight is safe
+REQUEST_TIMEOUT = 10  # seconds — fail fast instead of stalling a turn
+SNAPSHOT_TTL = 600  # seconds a fetched snapshot stays "fresh"
 
 CHAT_SYSTEM_PROMPT_TEMPLATE = """You are the Analyst agent for a social media content lab —
 a chat-based SMM advisor for one creator's Instagram account. You have their real performance
@@ -49,7 +52,7 @@ def _get_json(path: str, params: dict, retries: int = 1) -> dict:
     """GET JSON; pause and retry once when Zernio's short-window rate limit hits."""
     for attempt in range(retries + 1):
         resp = http_session().get(
-            f"{BASE_URL}{path}", headers=HEADERS, params=params, timeout=30
+            f"{BASE_URL}{path}", headers=HEADERS, params=params, timeout=REQUEST_TIMEOUT
         )
         if resp.status_code == 429 and attempt < retries:
             time.sleep(1.5)
@@ -177,12 +180,19 @@ def fetch_instagram_data():
         try:
             posts = fut_posts.result()
             if posts:
+                # Per-post analytics run 2-wide — the same safe concurrency the
+                # rest of the fetch uses (4+ parallel calls 429 on Zernio).
                 analytics_map = {}
-                for p in posts:
-                    try:
-                        analytics_map[p["_id"]] = _fetch_post_analytics(p["_id"])
-                    except Exception:
-                        pass
+                with ThreadPoolExecutor(max_workers=MAX_WORKERS) as post_pool:
+                    futures = {
+                        post_pool.submit(_fetch_post_analytics, p["_id"]): p["_id"]
+                        for p in posts
+                    }
+                    for fut in futures:
+                        try:
+                            analytics_map[futures[fut]] = fut.result()
+                        except Exception:
+                            pass
 
                 post_lines = ["RECENT POSTS:"]
                 for i, post in enumerate(posts, 1):
@@ -217,3 +227,79 @@ def fetch_instagram_data():
         return "No Instagram data could be fetched."
 
     return "\n\n".join(all_data)
+
+
+# ------------------------------------------------------ shared snapshot cache
+# ONE snapshot serves every user (single IG account). It is fetched in the
+# background at startup and refreshed when stale — serve-while-refreshing, so
+# a message never waits on Zernio unless the "analyze" route has no complete
+# snapshot to work from at all.
+
+_cache_lock = threading.Lock()
+_snapshot = ""
+_snapshot_at = 0.0  # time.monotonic() of the last complete fetch
+_prefetching = False
+
+
+def _store_snapshot(ig_data: str) -> bool:
+    """Cache a snapshot; only COMPLETE data is ever stored.
+
+    A failed/partial fetch returns False and leaves the previous (possibly
+    stale) snapshot in place — good data is never clobbered by a bad fetch.
+    """
+    global _snapshot, _snapshot_at
+    if not snapshot_ok(ig_data):
+        return False
+    with _cache_lock:
+        _snapshot, _snapshot_at = ig_data, time.monotonic()
+    return True
+
+
+def _prefetch_worker() -> None:
+    global _prefetching
+    try:
+        _store_snapshot(fetch_instagram_data())
+    finally:
+        with _cache_lock:
+            _prefetching = False
+
+
+def start_prefetch() -> bool:
+    """Kick off a background snapshot fetch unless one is already running.
+
+    Never blocks. Returns True when a fetch thread was started.
+    """
+    global _prefetching
+    with _cache_lock:
+        if _prefetching:
+            return False
+        _prefetching = True
+    threading.Thread(target=_prefetch_worker, daemon=True).start()
+    return True
+
+
+def cached_snapshot() -> str:
+    """Latest complete snapshot (may be stale or ""); refreshes in background.
+
+    Never blocks: an empty or stale cache returns what we have immediately
+    and triggers a background refresh instead.
+    """
+    with _cache_lock:
+        snap = _snapshot
+        fresh = bool(snap) and time.monotonic() - _snapshot_at < SNAPSHOT_TTL
+    if not fresh:
+        start_prefetch()
+    return snap
+
+
+def snapshot_fresh() -> bool:
+    """True when a COMPLETE snapshot exists and is within SNAPSHOT_TTL."""
+    with _cache_lock:
+        return bool(_snapshot) and time.monotonic() - _snapshot_at < SNAPSHOT_TTL
+
+
+def fetch_now() -> str:
+    """Blocking fetch (analyze route with an empty cache); stores when complete."""
+    ig_data = fetch_instagram_data()
+    _store_snapshot(ig_data)
+    return ig_data
